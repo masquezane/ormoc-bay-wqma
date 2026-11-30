@@ -814,7 +814,7 @@
     const m = {t: 78, r: pad + 6, b: H - (xTitleY - 34)};
     const y = useLog ? d3.scaleLog([loPos / 2, hi * 1.2], [H - m.b, m.t]).clamp(true)
       : d3.scaleLinear([Math.min(lo, hi) - (hi - lo || Math.abs(hi) || 1) * 0.08, hi + (hi - lo || Math.abs(hi) || 1) * 0.12], [H - m.b, m.t]).nice();
-    const yAxis = d3.axisLeft(y).ticks(6, useLog ? '~s' : '~r').tickSize(0).tickPadding(8);
+    const yAxis = d3.axisLeft(y).ticks(6, ',~g').tickSize(0).tickPadding(8);
     const probe = d3.select(pcChart).append('svg').attr('width', 10).attr('height', 10);
     let left = 0; probe.append('g').attr('font-family', FIG.font).attr('font-size', 12).call(yAxis).selectAll('text').each(function () { left = Math.max(left, this.getComputedTextLength()); });
     probe.remove();
@@ -858,7 +858,7 @@
     if (pts.length <= 16) svg.append('g').selectAll('text').data(pts).join('text').attr('x', (d) => x(d.k)).attr('y', (d) => y(yv(d.v)) - 10)
       .attr('text-anchor', 'middle').attr('font-size', 11).attr('fill', FIG.ink)
       .attr('paint-order', 'stroke').attr('stroke', '#ffffff').attr('stroke-width', 3).attr('stroke-linejoin', 'round')
-      .text((d) => lblFmt(d.v) + (d.q ? ' (Q' + d.quarter + ')' : ''));
+      .text((d) => lblFmt(d.v) + (!byYear && d.q ? ' (Q' + d.quarter + ')' : ''));
     // Legend
     const leg = [{kind: 'pt', color: FIG.line, text: one && !byYear ? 'Measured value' : isFc ? 'Geometric mean' : 'Mean'}];
     if (shared && pts.some((d) => outside(d.v))) leg.push({kind: 'dot', color: FIG.bad, text: 'Outside the standard'});
