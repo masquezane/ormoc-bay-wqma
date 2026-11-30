@@ -242,6 +242,24 @@
   @media print { html.locked body { display: none; } .signout-p { display: none; } }
   footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 4px; }
   .loading { color: var(--muted); }
+  /* Parameter pop-up chart (Overview tiles) */
+  .pc-dlg { border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--fg); padding: 0; width: min(660px, calc(100vw - 24px)); max-height: calc(100vh - 24px); box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+  .pc-dlg::backdrop { background: rgba(10,20,24,.45); }
+  .pc-in { padding: 16px 18px 18px; display: grid; gap: 10px; }
+  .pc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .pc-head h3 { font-size: 16px; }
+  .pc-sub { font-size: 12.5px; color: var(--muted); }
+  .pc-ctl { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 13px; color: var(--muted); }
+  .pc-ctl label { display: flex; gap: 6px; align-items: center; }
+  .pc-ctl select { max-width: 100%; }
+  .pc-chart { position: relative; min-height: 220px; }
+  .pc-chart svg { display: block; overflow: visible; }
+  .pc-chart .tick text { fill: var(--muted); font-size: 11px; }
+  .pc-chart .tick line, .pc-chart .domain { stroke: var(--line); }
+  .pc-chart .lbl { fill: var(--muted); font-size: 11px; }
+  .pc-sum { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+  .pc-sum b { color: var(--fg); font-weight: 600; }
+  @media print { .pc-dlg { display: none !important; } }
 </style>
 </head>
 <body>
@@ -328,7 +346,7 @@
     <div class="head">
       <h2>Parameters · <span id="tiles-period"></span></h2>
     </div>
-    <p class="note">Average, minimum and maximum of every station reading in the chosen period. Fecal coliform uses the geometric mean, the usual way to summarise bacteria counts. The small chart shows the last 12 periods: line for the average, band from minimum to maximum, dashed line for the standard. Click a tile to show it on the map.</p>
+    <p class="note">Average, minimum and maximum of every station reading in the chosen period. Fecal coliform uses the geometric mean, the usual way to summarise bacteria counts. The small chart shows the last 12 periods: line for the average, band from minimum to maximum, dashed line for the standard. Click a tile to see its chart for any year (January to December) or across all years; the map also switches to that parameter.</p>
     <div class="tiles" id="tiles"></div>
   </section>
 
@@ -667,7 +685,7 @@
   const tiles = {};
   for (const p of PARAMS) {
     const s = std[p];
-    const t = el('article', {class: 'tile', tabindex: '0', id: 'tile-' + p});
+    const t = el('article', {class: 'tile', tabindex: '0', id: 'tile-' + p, 'aria-haspopup': 'dialog', title: 'Show chart'});
     const mean = el('b'), min = el('b'), minSt = el('span'), max = el('b'), maxSt = el('span'), fail = el('b'), n = el('b'), spark = el('div', {class: 'spark'}), chg = el('p', {class: 'chg'});
     const info = el('p', {class: 'info', id: 'info-' + p, text: INFO[p] || ''}); info.hidden = true;
     const infoBtn = el('button', {class: 'info-btn', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'info-' + p, text: 'What is this?'});
@@ -682,11 +700,152 @@
       chg,
       el('p', {class: 'fail'}, fail, ' of ', n, ' readings outside the standard'),
       spark);
-    const pick = () => { state.mapParam = p; render(); document.getElementById('map-view').scrollIntoView({behavior: 'smooth', block: 'start'}); };
+    const pick = () => { state.mapParam = p; render(); openParamChart(p); };
     t.addEventListener('click', pick);
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
     tilesBox.append(t);
     tiles[p] = {t, mean, min, minSt, max, maxSt, fail, n, spark, chg};
+  }
+
+  // Parameter pop-up chart, opened by clicking a tile on the Overview tab.
+  // A single year shows January to December (monthly values; quarter-only years sit at the middle month of each quarter).
+  // "All years" shows one point per year. Several readings in a month or year are averaged (fecal coliform: geometric mean).
+  const pc = {param: null, year: null, station: 'avg'};
+  const pcDlg = el('dialog', {class: 'pc-dlg', 'aria-labelledby': 'pc-title'});
+  const pcTitle = el('h3', {id: 'pc-title'}), pcSub = el('p', {class: 'pc-sub'});
+  const pcYear = el('select', {id: 'pc-year'}), pcSt = el('select', {id: 'pc-st'});
+  const pcChart = el('div', {class: 'pc-chart'}), pcSum = el('p', {class: 'pc-sum'});
+  const pcClose = el('button', {class: 'x', type: 'button', text: 'Close'});
+  pcDlg.append(el('div', {class: 'pc-in'},
+    el('div', {class: 'pc-head'}, el('div', {}, pcTitle, pcSub), pcClose),
+    el('div', {class: 'pc-ctl'}, el('label', {}, 'Show ', pcYear), el('label', {}, 'Station ', pcSt)),
+    pcChart, pcSum));
+  document.body.append(pcDlg);
+  pcClose.addEventListener('click', () => pcDlg.close());
+  pcDlg.addEventListener('click', (e) => { if (e.target === pcDlg) pcDlg.close(); });
+  pcYear.addEventListener('change', () => { pc.year = pcYear.value; drawParamChart(); });
+  pcSt.addEventListener('change', () => { pc.station = pcSt.value; fillPcYears(); drawParamChart(); });
+  window.addEventListener('resize', () => { if (pcDlg.open) drawParamChart(); });
+  const pcRows = () => readings.filter((r) => r.parameter === pc.param && (pc.station === 'avg' ? inGroup({type: stType[r.station]}) : r.station === pc.station));
+  function fillPcYears() {
+    const ys = [...new Set(pcRows().map((r) => r.year))].sort((a, b) => b - a);
+    pcYear.replaceChildren(...ys.map((y) => el('option', {value: String(y), text: y + ' (January to December)'})), el('option', {value: 'all', text: 'All years (one point per year)'}));
+    if (pc.year !== 'all' && !ys.includes(Number(pc.year))) pc.year = ys.length ? String(ys[0]) : 'all';
+    pcYear.value = pc.year;
+  }
+  function openParamChart(p) {
+    pc.param = p;
+    const has = new Set(readings.filter((r) => r.parameter === p).map((r) => r.station));
+    const opts = stations.filter(inGroup).filter((s) => has.has(s.station));
+    if (pc.station !== 'avg' && !opts.some((s) => s.station === pc.station)) pc.station = 'avg';
+    pcSt.replaceChildren(el('option', {value: 'avg', text: GROUPS[state.group] + ' (combined)'}), ...opts.map((s) => el('option', {value: s.station, text: s.name})));
+    pcSt.value = pc.station;
+    pc.year = String(state.period || '').slice(0, 4);
+    fillPcYears();
+    if (!pcDlg.open) pcDlg.showModal();
+    drawParamChart();
+  }
+  function drawParamChart() {
+    const p = pc.param, s = std[p], byYear = pc.year === 'all', one = pc.station !== 'avg';
+    const rows = pcRows().filter((r) => byYear || String(r.year) === pc.year);
+    pcTitle.textContent = s.name + (s.unit ? ' (' + s.unit + ')' : '');
+    pcSub.textContent = (one ? stName[pc.station] : GROUPS[state.group]) + ' · ' + (byYear ? 'all years' : pc.year);
+    pcChart.replaceChildren(); pcSum.replaceChildren();
+    if (!rows.length) { pcChart.append(el('p', {class: 'empty', text: 'No readings for this choice.'})); return; }
+    // Buckets: month number (1-12) or year
+    const buckets = new Map();
+    for (const r of rows) {
+      const k = byYear ? r.year : (r.month || (r.quarter - 1) * 3 + 2);
+      let b = buckets.get(k);
+      if (!b) { b = {k, parameter: p, sum: 0, slog: 0, n: 0, min: Infinity, max: -Infinity, sts: new Set(), q: !r.month, raw: r.raw, yr: r.year, quarter: r.quarter}; buckets.set(k, b); }
+      b.sum += r.value; b.slog += flog(r.value); b.n++; b.min = Math.min(b.min, r.value); b.max = Math.max(b.max, r.value); b.sts.add(r.station);
+    }
+    const pts = [...buckets.values()].sort((a, b) => a.k - b.k);
+    for (const b of pts) b.v = avg(b);
+    // Standards (rivers and coastal stations can differ)
+    const ids = one ? [pc.station] : [...new Set(rows.map((r) => r.station))];
+    const limSets = new Map();
+    for (const id of ids) { const L = limits(p, id); limSets.set(L.join('|'), {L, type: stType[id]}); }
+    const shared = limSets.size === 1 ? [...limSets.values()][0].L : null;
+    const outside = (v) => !!shared && ((shared[0] !== null && v < shared[0]) || (shared[1] !== null && v > shared[1]));
+    const lines = [];
+    for (const {L, type} of limSets.values()) for (const v of L) {
+      if (v === null) continue;
+      const ex = lines.find((l) => l.v === v);
+      if (ex) ex.label = 'Standard ' + fmt(v);
+      else lines.push({v, label: 'Standard ' + fmt(v) + (limSets.size > 1 ? (type === 'Marine' ? ' (coastal)' : ' (river)') : '')});
+    }
+    // Scales
+    const W = pcChart.clientWidth || 560, H = 220, m = {t: 14, r: 14, b: 26};
+    const vals = pts.map((d) => d.v), pos = vals.filter((v) => v > 0);
+    const lims = lines.map((l) => l.v);
+    const hi = Math.max(d3.max(vals), ...lims.filter((l) => l < d3.max(vals) * 5));
+    const loPos = Math.min(d3.min(pos) || 1, ...lims.filter((l) => l > 0));
+    const useLog = pos.length > 1 && hi / loPos > 100;
+    const yv = (v) => (useLog ? Math.max(v, loPos / 2) : v);
+    const lo = Math.min(d3.min(vals), ...lims.filter((l) => l > d3.min(vals) / 5));
+    const y = useLog ? d3.scaleLog([loPos / 2, hi * 1.2], [H - m.b, m.t]).clamp(true)
+      : d3.scaleLinear([Math.min(lo, hi) - (hi - lo || Math.abs(hi) || 1) * 0.08, hi + (hi - lo || Math.abs(hi) || 1) * 0.08], [H - m.b, m.t]).nice();
+    const yAxis = d3.axisLeft(y).ticks(5, useLog ? '~s' : '~r');
+    const probe = d3.select(pcChart).append('svg').attr('width', 10).attr('height', 10);
+    let left = 0; probe.append('g').call(yAxis).selectAll('text').each(function () { left = Math.max(left, this.getComputedTextLength()); });
+    probe.remove();
+    m.l = Math.ceil(left) + 14;
+    const keys = byYear ? d3.range(d3.min(pts, (d) => d.k), d3.max(pts, (d) => d.k) + 1) : d3.range(1, 13);
+    const x = d3.scalePoint(keys, [m.l, W - m.r]).padding(0.4);
+    const every = Math.max(1, Math.ceil(keys.length / Math.max(2, Math.floor((W - m.l) / 40))));
+    const svg = d3.select(pcChart).append('svg').attr('width', '100%').attr('height', H).attr('viewBox', '0 0 ' + W + ' ' + H)
+      .attr('role', 'img').attr('aria-label', s.name + ', ' + pcSub.textContent);
+    svg.append('g').attr('transform', 'translate(0,' + (H - m.b) + ')')
+      .call(d3.axisBottom(x).tickValues(keys.filter((k, i) => i % every === 0)).tickFormat((k) => (byYear ? String(k) : MON[k - 1])))
+      .attr('font-size', null).attr('font-family', null);
+    svg.append('g').attr('transform', 'translate(' + m.l + ',0)').call(yAxis).attr('font-size', null).attr('font-family', null)
+      .call((g) => g.selectAll('.tick line').clone().attr('x2', W - m.l - m.r).attr('stroke', 'var(--line)').attr('stroke-opacity', 0.6));
+    for (const l of lines) {
+      if (useLog && l.v <= 0) continue;
+      svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(yv(l.v))).attr('y2', y(yv(l.v))).attr('stroke', 'var(--bad)').attr('stroke-width', 1.5).attr('stroke-dasharray', '5 4');
+      svg.append('text').attr('class', 'lbl').attr('x', W - m.r).attr('y', y(yv(l.v)) - 4).attr('text-anchor', 'end').text(l.label);
+    }
+    // Line, broken where months (more than 3 apart) or years are missing
+    const segs = []; let sg = [];
+    for (const d of pts) { if (sg.length && d.k - sg[sg.length - 1].k > (byYear ? 1 : 3)) { segs.push(sg); sg = []; } sg.push(d); }
+    segs.push(sg);
+    const line = d3.line().x((d) => x(d.k)).y((d) => y(yv(d.v)));
+    for (const g of segs) svg.append('path').datum(g).attr('fill', 'none').attr('stroke', 'var(--accent)').attr('stroke-width', 2).attr('stroke-linejoin', 'round').attr('stroke-linecap', 'round').attr('d', line);
+    svg.append('g').selectAll('circle').data(pts).join('circle').attr('cx', (d) => x(d.k)).attr('cy', (d) => y(yv(d.v))).attr('r', 4)
+      .attr('fill', (d) => (outside(d.v) ? 'var(--bad)' : 'var(--accent)'));
+    // Hover
+    const when = (d) => (byYear ? String(d.k) : d.q ? 'Q' + d.quarter + ' ' + d.yr + ' (quarterly)' : MON[d.k - 1] + ' ' + d.yr);
+    const tip = el('div', {class: 'hist-tip'}); tip.hidden = true; pcChart.append(tip);
+    const ring = svg.append('circle').attr('r', 7).attr('fill', 'none').attr('stroke', 'var(--fg)').attr('stroke-width', 1.5).style('display', 'none');
+    svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).attr('fill', 'transparent')
+      .on('mousemove', (e) => {
+        const [mx] = d3.pointer(e);
+        let best = pts[0]; for (const d of pts) if (Math.abs(x(d.k) - mx) < Math.abs(x(best.k) - mx)) best = d;
+        const cx = x(best.k), cy = y(yv(best.v));
+        ring.style('display', null).attr('cx', cx).attr('cy', cy);
+        const val = (best.n === 1 ? best.raw : fmt(best.v)) + (s.unit ? ' ' + s.unit : '');
+        const how = best.n === 1 ? 'One reading' : (p === 'fc' ? 'Geometric mean of ' : 'Average of ') + best.n + ' readings' + (best.sts.size > 1 ? ' at ' + best.sts.size + ' stations' : '');
+        const kids = [el('div', {class: 'k', text: when(best)}), el('div', {text: val}), el('div', {class: 'k', text: how})];
+        if (best.n > 1) kids.push(el('div', {class: 'k', text: 'Range ' + fmt(best.min) + ' to ' + fmt(best.max)}));
+        if (shared && lines.length) kids.push(el('div', {class: 'k', text: outside(best.v) ? 'Outside the standard' : 'Within the standard'}));
+        tip.replaceChildren(...kids); tip.hidden = false;
+        const bw = pcChart.clientWidth; let lx = cx * bw / W + 12; if (lx > bw - 170) lx = cx * bw / W - 170;
+        tip.style.left = Math.max(0, lx) + 'px'; tip.style.top = Math.max(0, cy - 10) + 'px';
+      })
+      .on('mouseleave', () => { tip.hidden = true; ring.style('display', 'none'); });
+    // Summary line under the chart
+    const hiP = pts.reduce((a, d) => (d.v > a.v ? d : a)), loP = pts.reduce((a, d) => (d.v < a.v ? d : a));
+    const lab = (d) => (byYear ? String(d.k) : d.q ? 'Q' + d.quarter : MON[d.k - 1]);
+    const unitWord = byYear ? 'years' : pts.some((d) => d.q) ? 'samplings' : 'months';
+    const parts = [];
+    if (pts.length > 1) parts.push('Highest ', el('b', {text: fmt(hiP.v)}), ' (' + lab(hiP) + '), lowest ', el('b', {text: fmt(loP.v)}), ' (' + lab(loP) + '). ');
+    if (shared && lines.length) parts.push(el('b', {text: String(pts.filter((d) => outside(d.v)).length)}), ' of ' + pts.length + ' ' + unitWord + ' outside the standard. ');
+    if (!one) parts.push((p === 'fc' ? 'Each point is the geometric mean' : 'Each point is the average') + ' of all readings at the chosen stations' + (byYear ? ' that year. ' : ' that month. '));
+    else if (byYear) parts.push((p === 'fc' ? 'Each point is the geometric mean' : 'Each point is the average') + " of that year's readings. ");
+    if (!byYear && pts.some((d) => d.q)) parts.push('This year was reported by quarter; each value sits at the middle month of its quarter. ');
+    if (useLog) parts.push('Log scale.');
+    pcSum.replaceChildren(...parts);
   }
 
   // Table
