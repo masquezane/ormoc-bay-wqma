@@ -242,8 +242,8 @@
   @media print { html.locked body { display: none; } .signout-p { display: none; } }
   footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 4px; }
   .loading { color: var(--muted); }
-  /* Parameter pop-up chart (Overview tiles) */
-  .pc-dlg { border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--fg); padding: 0; width: min(660px, calc(100vw - 24px)); max-height: calc(100vh - 24px); box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+  /* Parameter pop-up chart (Overview tiles): a formal figure that can be copied as an image */
+  .pc-dlg { border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--fg); padding: 0; width: min(920px, calc(100vw - 24px)); max-height: calc(100vh - 24px); box-shadow: 0 12px 40px rgba(0,0,0,.25); }
   .pc-dlg::backdrop { background: rgba(10,20,24,.45); }
   .pc-in { padding: 16px 18px 18px; display: grid; gap: 10px; }
   .pc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
@@ -252,11 +252,10 @@
   .pc-ctl { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 13px; color: var(--muted); }
   .pc-ctl label { display: flex; gap: 6px; align-items: center; }
   .pc-ctl select { max-width: 100%; }
-  .pc-chart { position: relative; min-height: 220px; }
-  .pc-chart svg { display: block; overflow: visible; }
-  .pc-chart .tick text { fill: var(--muted); font-size: 11px; }
-  .pc-chart .tick line, .pc-chart .domain { stroke: var(--line); }
-  .pc-chart .lbl { fill: var(--muted); font-size: 11px; }
+  .pc-chart { position: relative; min-height: 200px; }
+  .pc-chart svg.pc-fig { display: block; height: auto; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+  .pc-act { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pc-act .note { margin-left: 4px; }
   .pc-sum { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
   .pc-sum b { color: var(--fg); font-weight: 600; }
   @media print { .pc-dlg { display: none !important; } }
@@ -708,18 +707,25 @@
   }
 
   // Parameter pop-up chart, opened by clicking a tile on the Overview tab.
+  // The chart is drawn as a formal, print-style figure (white background, fixed colours and fonts) so it can be
+  // copied or downloaded as a PNG and pasted straight into a report. The controls sit outside the figure.
   // A single year shows January to December (monthly values; quarter-only years sit at the middle month of each quarter).
   // "All years" shows one point per year. Several readings in a month or year are averaged (fecal coliform: geometric mean).
   const pc = {param: null, year: null, station: 'avg'};
+  const FIG = {font: 'Arial, Helvetica, sans-serif', ink: '#1a1a1a', sub: '#4d4d4d', grid: '#e4e4e4', axis: '#7f7f7f', line: '#1f4e79', bad: '#c0392b', W: 860, H: 500};
   const pcDlg = el('dialog', {class: 'pc-dlg', 'aria-labelledby': 'pc-title'});
   const pcTitle = el('h3', {id: 'pc-title'}), pcSub = el('p', {class: 'pc-sub'});
   const pcYear = el('select', {id: 'pc-year'}), pcSt = el('select', {id: 'pc-st'});
   const pcChart = el('div', {class: 'pc-chart'}), pcSum = el('p', {class: 'pc-sum'});
   const pcClose = el('button', {class: 'x', type: 'button', text: 'Close'});
+  const pcCopy = el('button', {class: 'act', type: 'button', text: 'Copy image'});
+  const pcDl = el('button', {class: 'act', type: 'button', text: 'Download PNG'});
   pcDlg.append(el('div', {class: 'pc-in'},
     el('div', {class: 'pc-head'}, el('div', {}, pcTitle, pcSub), pcClose),
     el('div', {class: 'pc-ctl'}, el('label', {}, 'Show ', pcYear), el('label', {}, 'Station ', pcSt)),
-    pcChart, pcSum));
+    pcChart,
+    el('div', {class: 'pc-act'}, pcCopy, pcDl, el('span', {class: 'note', text: 'Paste the copied image into Word, PowerPoint or Google Docs.'})),
+    pcSum));
   document.body.append(pcDlg);
   pcClose.addEventListener('click', () => pcDlg.close());
   pcDlg.addEventListener('click', (e) => { if (e.target === pcDlg) pcDlg.close(); });
@@ -745,12 +751,17 @@
     if (!pcDlg.open) pcDlg.showModal();
     drawParamChart();
   }
+  // Split text into lines of at most n characters
+  const wrapText = (text, n) => { const out = []; let ln = ''; for (const w of text.split(' ')) { if (ln && (ln + ' ' + w).length > n) { out.push(ln); ln = w; } else ln = ln ? ln + ' ' + w : w; } if (ln) out.push(ln); return out; };
+  const lblFmt = (v) => (Math.abs(v) >= 1000 ? d3.format(',.0f')(v) : d3.format('.3~r')(v));
   function drawParamChart() {
-    const p = pc.param, s = std[p], byYear = pc.year === 'all', one = pc.station !== 'avg';
+    const p = pc.param, s = std[p], byYear = pc.year === 'all', one = pc.station !== 'avg', isFc = p === 'fc';
     const rows = pcRows().filter((r) => byYear || String(r.year) === pc.year);
-    pcTitle.textContent = s.name + (s.unit ? ' (' + s.unit + ')' : '');
-    pcSub.textContent = (one ? stName[pc.station] : GROUPS[state.group]) + ' · ' + (byYear ? 'all years' : pc.year);
+    const where = one ? stName[pc.station] : GROUPS[state.group];
+    pcTitle.textContent = s.name;
+    pcSub.textContent = where + ' · ' + (byYear ? 'all years' : pc.year);
     pcChart.replaceChildren(); pcSum.replaceChildren();
+    pcCopy.disabled = pcDl.disabled = !rows.length;
     if (!rows.length) { pcChart.append(el('p', {class: 'empty', text: 'No readings for this choice.'})); return; }
     // Buckets: month number (1-12) or year
     const buckets = new Map();
@@ -762,6 +773,7 @@
     }
     const pts = [...buckets.values()].sort((a, b) => a.k - b.k);
     for (const b of pts) b.v = avg(b);
+    const quarterly = !byYear && pts.some((d) => d.q);
     // Standards (rivers and coastal stations can differ)
     const ids = one ? [pc.station] : [...new Set(rows.map((r) => r.station))];
     const limSets = new Map();
@@ -772,11 +784,17 @@
     for (const {L, type} of limSets.values()) for (const v of L) {
       if (v === null) continue;
       const ex = lines.find((l) => l.v === v);
-      if (ex) ex.label = 'Standard ' + fmt(v);
-      else lines.push({v, label: 'Standard ' + fmt(v) + (limSets.size > 1 ? (type === 'Marine' ? ' (coastal)' : ' (river)') : '')});
+      if (ex) ex.label = 'Standard: ' + fmt(v);
+      else lines.push({v, label: (limSets.size > 1 ? (type === 'Marine' ? 'Class SC: ' : 'Class C: ') : 'Standard: ') + fmt(v)});
     }
+    // Text of the figure
+    const statWord = one && !byYear ? 'values' : isFc ? 'geometric mean' : 'mean';
+    const y0 = pts[0].k, y1 = pts[pts.length - 1].k;
+    const figTitle = s.name + (s.unit ? ' (' + s.unit + ')' : '');
+    const figSub = where + (one ? '' : ' (' + ids.length + ' station' + (ids.length > 1 ? 's' : '') + ')') + ' · ' +
+      (byYear ? 'Annual ' + statWord + ', ' + (y0 === y1 ? y0 : y0 + '–' + y1) : 'Monthly ' + statWord + ', January–December ' + pc.year);
     // Scales
-    const W = pcChart.clientWidth || 560, H = 220, m = {t: 14, r: 14, b: 26};
+    const W = FIG.W, H = FIG.H, pad = 22;
     const vals = pts.map((d) => d.v), pos = vals.filter((v) => v > 0);
     const lims = lines.map((l) => l.v);
     const hi = Math.max(d3.max(vals), ...lims.filter((l) => l < d3.max(vals) * 5));
@@ -784,69 +802,136 @@
     const useLog = pos.length > 1 && hi / loPos > 100;
     const yv = (v) => (useLog ? Math.max(v, loPos / 2) : v);
     const lo = Math.min(d3.min(vals), ...lims.filter((l) => l > d3.min(vals) / 5));
+    let foot = 'Source: Ormoc Bay WQMA ambient water quality monitoring, DENR-EMB Region 8.';
+    if (!one) foot += ' Each point combines all readings from the stations shown' + (isFc ? ' (geometric mean).' : '.');
+    else if (byYear) foot += ' Each point is the ' + (isFc ? 'geometric mean' : 'mean') + " of the year's readings.";
+    if (lines.length) foot += ' Standards: DAO 2016-08' + (limSets.size > 1 ? ' (Class C for rivers, Class SC for coastal waters).' : '.');
+    if (quarterly) foot += ' Values reported by quarter are plotted at the middle month of the quarter.';
+    if (useLog) foot += ' Logarithmic scale.';
+    const footLines = wrapText(foot, Math.floor((W - 2 * pad) / 5.9));
+    const footY = H - pad - (footLines.length - 1) * 15;
+    const legY = footY - 30, xTitleY = legY - 24;
+    const m = {t: 78, r: pad + 6, b: H - (xTitleY - 34)};
     const y = useLog ? d3.scaleLog([loPos / 2, hi * 1.2], [H - m.b, m.t]).clamp(true)
-      : d3.scaleLinear([Math.min(lo, hi) - (hi - lo || Math.abs(hi) || 1) * 0.08, hi + (hi - lo || Math.abs(hi) || 1) * 0.08], [H - m.b, m.t]).nice();
-    const yAxis = d3.axisLeft(y).ticks(5, useLog ? '~s' : '~r');
+      : d3.scaleLinear([Math.min(lo, hi) - (hi - lo || Math.abs(hi) || 1) * 0.08, hi + (hi - lo || Math.abs(hi) || 1) * 0.12], [H - m.b, m.t]).nice();
+    const tf = (v) => (Math.abs(v) >= 1000 ? d3.format(',.0f')(v) : d3.format('~g')(+v.toPrecision(6)));
+    const yAxis = d3.axisLeft(y).ticks(6).tickFormat(useLog ? y.tickFormat(6, tf) : tf).tickSize(0).tickPadding(8);
     const probe = d3.select(pcChart).append('svg').attr('width', 10).attr('height', 10);
-    let left = 0; probe.append('g').call(yAxis).selectAll('text').each(function () { left = Math.max(left, this.getComputedTextLength()); });
+    let left = 0; probe.append('g').attr('font-family', FIG.font).attr('font-size', 12).call(yAxis).selectAll('text').each(function () { left = Math.max(left, this.getComputedTextLength()); });
     probe.remove();
-    m.l = Math.ceil(left) + 14;
-    const keys = byYear ? d3.range(d3.min(pts, (d) => d.k), d3.max(pts, (d) => d.k) + 1) : d3.range(1, 13);
-    const x = d3.scalePoint(keys, [m.l, W - m.r]).padding(0.4);
-    const every = Math.max(1, Math.ceil(keys.length / Math.max(2, Math.floor((W - m.l) / 40))));
-    const svg = d3.select(pcChart).append('svg').attr('width', '100%').attr('height', H).attr('viewBox', '0 0 ' + W + ' ' + H)
-      .attr('role', 'img').attr('aria-label', s.name + ', ' + pcSub.textContent);
-    svg.append('g').attr('transform', 'translate(0,' + (H - m.b) + ')')
-      .call(d3.axisBottom(x).tickValues(keys.filter((k, i) => i % every === 0)).tickFormat((k) => (byYear ? String(k) : MON[k - 1])))
-      .attr('font-size', null).attr('font-family', null);
-    svg.append('g').attr('transform', 'translate(' + m.l + ',0)').call(yAxis).attr('font-size', null).attr('font-family', null)
-      .call((g) => g.selectAll('.tick line').clone().attr('x2', W - m.l - m.r).attr('stroke', 'var(--line)').attr('stroke-opacity', 0.6));
+    m.l = pad + 24 + Math.ceil(left) + 8;
+    const keys = byYear ? d3.range(y0, y1 + 1) : d3.range(1, 13);
+    const x = d3.scalePoint(keys, [m.l, W - m.r]).padding(0.5);
+    const every = Math.max(1, Math.ceil(keys.length / 16));
+    const svg = d3.select(pcChart).append('svg').attr('class', 'pc-fig').attr('xmlns', 'http://www.w3.org/2000/svg')
+      .attr('width', '100%').attr('viewBox', '0 0 ' + W + ' ' + H).attr('font-family', FIG.font)
+      .attr('role', 'img').attr('aria-label', figTitle + '. ' + figSub);
+    svg.append('rect').attr('width', W).attr('height', H).attr('fill', '#ffffff');
+    svg.append('text').attr('x', pad).attr('y', 32).attr('font-size', 18).attr('font-weight', 700).attr('fill', FIG.ink).text(figTitle);
+    svg.append('text').attr('x', pad).attr('y', 54).attr('font-size', 13).attr('fill', FIG.sub).text(figSub);
+    // Grid and axes
+    svg.append('g').selectAll('line').data(useLog ? y.ticks().filter((v) => Math.abs(Math.log10(v) - Math.round(Math.log10(v))) < 1e-9) : y.ticks(6)).join('line')
+      .attr('x1', m.l).attr('x2', W - m.r).attr('y1', (v) => y(v)).attr('y2', (v) => y(v)).attr('stroke', FIG.grid).attr('stroke-width', 1);
+    svg.append('g').attr('transform', 'translate(' + m.l + ',0)').attr('font-family', FIG.font).attr('font-size', 12).attr('color', FIG.sub)
+      .call(yAxis).call((g) => g.select('.domain').remove());
+    svg.append('g').attr('transform', 'translate(0,' + (H - m.b) + ')').attr('font-family', FIG.font).attr('font-size', 12).attr('color', FIG.axis)
+      .call(d3.axisBottom(x).tickValues(keys.filter((k, i) => i % every === 0)).tickSizeOuter(0).tickSize(4).tickFormat((k) => (byYear ? String(k) : MON[k - 1])))
+      .call((g) => g.selectAll('text').attr('fill', FIG.sub));
+    svg.append('text').attr('transform', 'translate(' + (pad + 4) + ',' + ((m.t + H - m.b) / 2) + ') rotate(-90)').attr('text-anchor', 'middle').attr('dominant-baseline', 'hanging')
+      .attr('font-size', 12.5).attr('fill', FIG.ink).text(figTitle);
+    svg.append('text').attr('x', (m.l + W - m.r) / 2).attr('y', xTitleY).attr('text-anchor', 'middle').attr('font-size', 12.5).attr('fill', FIG.ink)
+      .text(byYear ? 'Year' : 'Month (' + pc.year + ')');
+    // Standard lines
     for (const l of lines) {
       if (useLog && l.v <= 0) continue;
-      svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(yv(l.v))).attr('y2', y(yv(l.v))).attr('stroke', 'var(--bad)').attr('stroke-width', 1.5).attr('stroke-dasharray', '5 4');
-      svg.append('text').attr('class', 'lbl').attr('x', W - m.r).attr('y', y(yv(l.v)) - 4).attr('text-anchor', 'end').text(l.label);
+      const ly = y(yv(l.v));
+      svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', ly).attr('y2', ly).attr('stroke', FIG.bad).attr('stroke-width', 1.4).attr('stroke-dasharray', '6 4');
+      svg.append('text').attr('x', W - m.r - 2).attr('y', ly - 5).attr('text-anchor', 'end').attr('font-size', 11).attr('fill', FIG.bad).text(l.label);
     }
-    // Line, broken where months (more than 3 apart) or years are missing
+    // Data line (broken where months more than 3 apart or years are missing), markers and value labels
     const segs = []; let sg = [];
     for (const d of pts) { if (sg.length && d.k - sg[sg.length - 1].k > (byYear ? 1 : 3)) { segs.push(sg); sg = []; } sg.push(d); }
     segs.push(sg);
     const line = d3.line().x((d) => x(d.k)).y((d) => y(yv(d.v)));
-    for (const g of segs) svg.append('path').datum(g).attr('fill', 'none').attr('stroke', 'var(--accent)').attr('stroke-width', 2).attr('stroke-linejoin', 'round').attr('stroke-linecap', 'round').attr('d', line);
-    svg.append('g').selectAll('circle').data(pts).join('circle').attr('cx', (d) => x(d.k)).attr('cy', (d) => y(yv(d.v))).attr('r', 4)
-      .attr('fill', (d) => (outside(d.v) ? 'var(--bad)' : 'var(--accent)'));
-    // Hover
+    for (const g of segs) svg.append('path').datum(g).attr('fill', 'none').attr('stroke', FIG.line).attr('stroke-width', 2).attr('stroke-linejoin', 'round').attr('d', line);
+    svg.append('g').selectAll('circle').data(pts).join('circle').attr('cx', (d) => x(d.k)).attr('cy', (d) => y(yv(d.v))).attr('r', 4.5)
+      .attr('fill', (d) => (outside(d.v) ? FIG.bad : FIG.line)).attr('stroke', '#ffffff').attr('stroke-width', 1.5);
+    if (pts.length <= 16) svg.append('g').selectAll('text').data(pts).join('text').attr('x', (d) => x(d.k)).attr('y', (d) => y(yv(d.v)) - 10)
+      .attr('text-anchor', 'middle').attr('font-size', 11).attr('fill', FIG.ink)
+      .attr('paint-order', 'stroke').attr('stroke', '#ffffff').attr('stroke-width', 3).attr('stroke-linejoin', 'round')
+      .text((d) => lblFmt(d.v) + (!byYear && d.q ? ' (Q' + d.quarter + ')' : ''));
+    // Legend
+    const leg = [{kind: 'pt', color: FIG.line, text: one && !byYear ? 'Measured value' : isFc ? 'Geometric mean' : 'Mean'}];
+    if (shared && pts.some((d) => outside(d.v))) leg.push({kind: 'dot', color: FIG.bad, text: 'Outside the standard'});
+    if (lines.length) leg.push({kind: 'dash', color: FIG.bad, text: limSets.size > 1 ? 'DAO 2016-08 standards' : 'DAO 2016-08 standard'});
+    const lg = svg.append('g').attr('font-size', 12).attr('fill', FIG.ink);
+    let lx = 0;
+    for (const it of leg) {
+      const g = lg.append('g').attr('transform', 'translate(' + lx + ',0)');
+      if (it.kind === 'pt') { g.append('line').attr('x1', 0).attr('x2', 24).attr('stroke', it.color).attr('stroke-width', 2); g.append('circle').attr('cx', 12).attr('r', 4.5).attr('fill', it.color); }
+      if (it.kind === 'dot') g.append('circle').attr('cx', 12).attr('r', 4.5).attr('fill', it.color);
+      if (it.kind === 'dash') g.append('line').attr('x1', 0).attr('x2', 24).attr('stroke', it.color).attr('stroke-width', 1.4).attr('stroke-dasharray', '6 4');
+      g.append('text').attr('x', 30).attr('dy', '0.35em').text(it.text);
+      lx += 30 + it.text.length * 6.6 + 26;
+    }
+    lg.attr('transform', 'translate(' + Math.max(pad, (W - lx + 26) / 2) + ',' + legY + ')');
+    const ft = svg.append('text').attr('font-size', 11).attr('fill', FIG.sub);
+    footLines.forEach((t, i) => ft.append('tspan').attr('x', pad).attr('y', footY + i * 15).text(t));
+    // Hover (class nx = left out of the copied image)
     const when = (d) => (byYear ? String(d.k) : d.q ? 'Q' + d.quarter + ' ' + d.yr + ' (quarterly)' : MON[d.k - 1] + ' ' + d.yr);
     const tip = el('div', {class: 'hist-tip'}); tip.hidden = true; pcChart.append(tip);
-    const ring = svg.append('circle').attr('r', 7).attr('fill', 'none').attr('stroke', 'var(--fg)').attr('stroke-width', 1.5).style('display', 'none');
-    svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).attr('fill', 'transparent')
+    const ring = svg.append('circle').attr('class', 'nx').attr('r', 8).attr('fill', 'none').attr('stroke', FIG.ink).attr('stroke-width', 1.5).style('display', 'none');
+    svg.append('rect').attr('class', 'nx').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).attr('fill', 'transparent')
       .on('mousemove', (e) => {
         const [mx] = d3.pointer(e);
         let best = pts[0]; for (const d of pts) if (Math.abs(x(d.k) - mx) < Math.abs(x(best.k) - mx)) best = d;
         const cx = x(best.k), cy = y(yv(best.v));
         ring.style('display', null).attr('cx', cx).attr('cy', cy);
         const val = (best.n === 1 ? best.raw : fmt(best.v)) + (s.unit ? ' ' + s.unit : '');
-        const how = best.n === 1 ? 'One reading' : (p === 'fc' ? 'Geometric mean of ' : 'Average of ') + best.n + ' readings' + (best.sts.size > 1 ? ' at ' + best.sts.size + ' stations' : '');
+        const how = best.n === 1 ? 'One reading' : (isFc ? 'Geometric mean of ' : 'Average of ') + best.n + ' readings' + (best.sts.size > 1 ? ' at ' + best.sts.size + ' stations' : '');
         const kids = [el('div', {class: 'k', text: when(best)}), el('div', {text: val}), el('div', {class: 'k', text: how})];
         if (best.n > 1) kids.push(el('div', {class: 'k', text: 'Range ' + fmt(best.min) + ' to ' + fmt(best.max)}));
         if (shared && lines.length) kids.push(el('div', {class: 'k', text: outside(best.v) ? 'Outside the standard' : 'Within the standard'}));
         tip.replaceChildren(...kids); tip.hidden = false;
-        const bw = pcChart.clientWidth; let lx = cx * bw / W + 12; if (lx > bw - 170) lx = cx * bw / W - 170;
-        tip.style.left = Math.max(0, lx) + 'px'; tip.style.top = Math.max(0, cy - 10) + 'px';
+        const bw = pcChart.clientWidth, sc = bw / W; let tx = cx * sc + 12; if (tx > bw - 170) tx = cx * sc - 170;
+        tip.style.left = Math.max(0, tx) + 'px'; tip.style.top = Math.max(0, cy * sc - 10) + 'px';
       })
       .on('mouseleave', () => { tip.hidden = true; ring.style('display', 'none'); });
-    // Summary line under the chart
+    pc.file = 'ormoc-bay-wqma-' + p + '-' + (one ? pc.station : state.group.toLowerCase()) + '-' + (byYear ? 'all-years' : pc.year) + '.png';
+    // Summary line under the chart (not part of the image)
     const hiP = pts.reduce((a, d) => (d.v > a.v ? d : a)), loP = pts.reduce((a, d) => (d.v < a.v ? d : a));
     const lab = (d) => (byYear ? String(d.k) : d.q ? 'Q' + d.quarter : MON[d.k - 1]);
-    const unitWord = byYear ? 'years' : pts.some((d) => d.q) ? 'samplings' : 'months';
+    const unitWord = byYear ? 'years' : quarterly ? 'samplings' : 'months';
     const parts = [];
     if (pts.length > 1) parts.push('Highest ', el('b', {text: fmt(hiP.v)}), ' (' + lab(hiP) + '), lowest ', el('b', {text: fmt(loP.v)}), ' (' + lab(loP) + '). ');
-    if (shared && lines.length) parts.push(el('b', {text: String(pts.filter((d) => outside(d.v)).length)}), ' of ' + pts.length + ' ' + unitWord + ' outside the standard. ');
-    if (!one) parts.push((p === 'fc' ? 'Each point is the geometric mean' : 'Each point is the average') + ' of all readings at the chosen stations' + (byYear ? ' that year. ' : ' that month. '));
-    else if (byYear) parts.push((p === 'fc' ? 'Each point is the geometric mean' : 'Each point is the average') + " of that year's readings. ");
-    if (!byYear && pts.some((d) => d.q)) parts.push('This year was reported by quarter; each value sits at the middle month of its quarter. ');
-    if (useLog) parts.push('Log scale.');
+    if (shared && lines.length) parts.push(el('b', {text: String(pts.filter((d) => outside(d.v)).length)}), ' of ' + pts.length + ' ' + unitWord + ' outside the standard.');
     pcSum.replaceChildren(...parts);
   }
+  // PNG of the figure at 3x resolution (sharp in Word and PowerPoint), hover layer removed
+  async function pcPng() {
+    const svg = pcChart.querySelector('svg.pc-fig').cloneNode(true);
+    svg.querySelectorAll('.nx').forEach((n) => n.remove());
+    svg.setAttribute('width', FIG.W); svg.setAttribute('height', FIG.H);
+    const img = new Image();
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg));
+    await img.decode();
+    const k = 3, c = document.createElement('canvas'); c.width = FIG.W * k; c.height = FIG.H * k;
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+    return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('png'))), 'image/png'));
+  }
+  const pcDownload = (blob) => { const a = el('a', {href: URL.createObjectURL(blob), download: pc.file}); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); };
+  const pcToast = (msg) => { const d = el('div', {class: 'toast', role: 'status', text: msg}); pcDlg.append(d); setTimeout(() => d.remove(), 2400); };
+  pcCopy.addEventListener('click', async () => {
+    const png = pcPng();
+    try {
+      if (!navigator.clipboard || !window.ClipboardItem) throw new Error('no clipboard');
+      await navigator.clipboard.write([new ClipboardItem({'image/png': png})]);
+      pcToast('Image copied. Paste it into your report.');
+    } catch (e) {
+      try { pcDownload(await png); pcToast('This browser cannot copy images, so the PNG was downloaded instead.'); } catch (e2) { pcToast('The image could not be made.'); }
+    }
+  });
+  pcDl.addEventListener('click', async () => { try { pcDownload(await pcPng()); } catch (e) { pcToast('The image could not be made.'); } });
 
   // Table
   const table = document.getElementById('table');
